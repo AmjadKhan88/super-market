@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build output
+dist/
+build/
+client/dist/
+docs
+legacy
+
+# Environment
+.env
+.env.local
+.env.*.local
+server/.env
+client/.env
+client/.env.local
+
+# Database
+server/data/*.db
+server/data/*.db-shm
+server/data/*.db-wal
+
+# Uploads / mail previews / logs
+server/uploads/*
+!server/uploads/.gitkeep
+server/tmp/
+*.log
+npm-debug.log*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+coverage/
