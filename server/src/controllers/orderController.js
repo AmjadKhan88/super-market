@@ -12,7 +12,7 @@ import { orderConfirmationEmail } from '../services/emailTemplates.js';
 export const placeOrder = asyncHandler(async (req, res) => {
   const { items, shipping, paymentMethod, notes } = req.body;
 
-  const order = createOrder({
+  const order = await createOrder({
     user: req.user,
     shipping,
     items,
@@ -33,7 +33,7 @@ export const placeOrder = asyncHandler(async (req, res) => {
 });
 
 export const myOrders = asyncHandler(async (req, res) => {
-  const result = listOrders({
+  const result = await listOrders({
     userId: req.user.id,
     page: req.query.page,
     limit: req.query.limit || 10,
@@ -42,7 +42,7 @@ export const myOrders = asyncHandler(async (req, res) => {
 });
 
 export const getMyOrder = asyncHandler(async (req, res) => {
-  const order = getOrderById(req.params.id);
+  const order = await getOrderById(req.params.id);
   if (!order) throw ApiError.notFound('Order not found');
 
   const isOwner = order.userId === req.user.id;

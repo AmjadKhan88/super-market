@@ -28,9 +28,24 @@ export function errorHandler(err, _req, res, _next) {
     errors = err.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message }));
   }
 
-  if (String(err.code || '').startsWith('SQLITE_CONSTRAINT')) {
+  if (err.code === '23505') {
     statusCode = 409;
     message = 'That value is already in use. Please try a different one.';
+  }
+
+  if (err.code === '23503') {
+    statusCode = 409;
+    message = 'That record is still referenced by other data and cannot be changed.';
+  }
+
+  if (err.code === '23514' || err.code === '23502') {
+    statusCode = 400;
+    message = 'That value is not allowed.';
+  }
+
+  if (err.code === '22P02') {
+    statusCode = 400;
+    message = 'Invalid identifier or value.';
   }
 
   if (statusCode >= 500) {

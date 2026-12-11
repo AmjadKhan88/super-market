@@ -1,68 +1,73 @@
-import { db } from '../db/index.js';
+import { many, one, withTransaction } from '../db/index.js';
 
-export function subscribeToNewsletter(email) {
+export async function subscribeToNewsletter(email) {
   const normalized = String(email).toLowerCase().trim();
-  const existing = db.prepare('SELECT * FROM newsletter_subscribers WHERE email = ?').get(normalized);
+  const existing = await one('SELECT * FROM newsletter_subscribers WHERE email = $1', [normalized]);
 
   if (existing) {
     if (!existing.is_active) {
-      db.prepare('UPDATE newsletter_subscribers SET is_active = 1 WHERE id = ?').run(existing.id);
-      return { subscriber: { ...existing, is_active: 1 }, isNew: false, reactivated: true };
+      const reactivated = await one(
+        'UPDATE newsletter_subscribers SET is_active = TRUE WHERE id = $1 RETURNING *',
+        [existing.id]
+      );
+      return { subscriber: reactivated, isNew: false, reactivated: true };
     }
     return { subscriber: existing, isNew: false, reactivated: false };
   }
 
-  const info = db
-    .prepare('INSERT INTO newsletter_subscribers (email) VALUES (?)')
-    .run(normalized);
-  return {
-    subscriber: db.prepare('SELECT * FROM newsletter_subscribers WHERE id = ?').get(info.lastInsertRowid),
-    isNew: true,
-    reactivated: false,
-  };
+  const subscriber = await one(
+    'INSERT INTO newsletter_subscribers (email) VALUES ($1) RETURNING *',
+    [normalized]
+  );
+  return { subscriber, isNew: true, reactivated: false };
 }
 
 export function listSubscribers() {
-  return db
-    .prepare('SELECT email, created_at FROM newsletter_subscribers WHERE is_active = 1 ORDER BY created_at DESC')
-    .all();
+  return many(
+    'SELECT email, created_at FROM newsletter_subscribers WHERE is_active = TRUE ORDER BY created_at DESC'
+  );
 }
 
-export function saveContactMessage({ name, email, subject, message }) {
-  const info = db
-    .prepare('INSERT INTO contact_messages (name, email, subject, message) VALUES (?, ?, ?, ?)')
-    .run(name.trim(), email.toLowerCase().trim(), subject.trim(), message.trim());
+export async function saveContactMessage({ name, email, subject, message }) {
+  const row = await one(
+    `INSERT INTO contact_messages (name, email, subject, message)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, created_at`,
+    [name.trim(), email.toLowerCase().trim(), subject.trim(), message.trim()]
+  );
+
   return {
-    id: info.lastInsertRowid,
+    id: row.id,
     name,
     email: email.toLowerCase().trim(),
     subject,
     message,
-    createdAt: new Date().toISOString(),
+    createdAt: row.created_at,
   };
 }
 
-export function createPasswordResetToken({ userId, tokenHash, expiresAt }) {
-  db.prepare(
-    `UPDATE password_reset_tokens
-     SET used = 1
-     WHERE user_id = ? AND used = 0`
-  ).run(userId);
+export async function createPasswordResetToken({ userId, tokenHash, expiresAt }) {
+  return withTransaction(async (client) => {
+    await client.query(
+      'UPDATE password_reset_tokens SET used = TRUE WHERE user_id = $1 AND used = FALSE',
+      [userId]
+    );
 
-  db.prepare(
-    'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)'
-  ).run(userId, tokenHash, expiresAt);
+    await client.query(
+      'INSERT INTO password_reset_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)',
+      [userId, tokenHash, expiresAt]
+    );
+  });
 }
 
 export function findValidResetToken(tokenHash) {
-  return db
-    .prepare(
-      `SELECT * FROM password_reset_tokens
-       WHERE token_hash = ? AND used = 0 AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
-    )
-    .get(tokenHash);
+  return one(
+    `SELECT * FROM password_reset_tokens
+     WHERE token_hash = $1 AND used = FALSE AND expires_at > NOW()`,
+    [tokenHash]
+  );
 }
 
-export function markResetTokenUsed(id) {
-  db.prepare('UPDATE password_reset_tokens SET used = 1 WHERE id = ?').run(id);
+export async function markResetTokenUsed(id) {
+  await one('UPDATE password_reset_tokens SET used = TRUE WHERE id = $1 RETURNING id', [id]);
 }

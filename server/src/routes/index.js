@@ -6,20 +6,20 @@ import adminRoutes from './adminRoutes.js';
 import uploadRoutes from './uploadRoutes.js';
 import miscRoutes from './miscRoutes.js';
 import { freeShippingInfo } from '../controllers/orderController.js';
-import { db } from '../db/index.js';
+import { query } from '../db/index.js';
 import { isCloudinaryConfigured, isMailConfigured } from '../config/env.js';
 import { uploadProvider } from '../services/uploadService.js';
 
 const router = Router();
 
-router.get('/health', (_req, res) => {
-  const dbOk = (() => {
-    try {
-      return db.prepare('SELECT 1 AS ok').get().ok === 1;
-    } catch {
-      return false;
-    }
-  })();
+router.get('/health', async (_req, res) => {
+  let dbOk = false;
+  try {
+    const result = await query('SELECT 1 AS ok');
+    dbOk = result.rows[0]?.ok === 1;
+  } catch (error) {
+    console.error('[health] database check failed:', error.message);
+  }
 
   res.json({
     success: true,

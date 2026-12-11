@@ -2,7 +2,7 @@
   "name": "dine-market",
   "version": "2.0.0",
   "private": true,
-  "description": "Dine Market — full-stack fashion e-commerce (React + Express + SQLite)",
+  "description": "Dine Market — full-stack fashion e-commerce (React + Express + Neon PostgreSQL)",
   "type": "module",
   "workspaces": [
     "client",

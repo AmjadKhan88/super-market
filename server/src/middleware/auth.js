@@ -15,28 +15,34 @@ function readToken(req) {
   return header.slice(7).trim();
 }
 
-export function requireAuth(req, _res, next) {
+export async function requireAuth(req, _res, next) {
   const token = readToken(req);
   if (!token) return next(ApiError.unauthorized('Please sign in to continue'));
 
+  let payload;
   try {
-    const payload = jwt.verify(token, env.jwt.secret);
-    const user = findUserById(payload.sub);
-    if (!user) return next(ApiError.unauthorized('Your session is no longer valid'));
-    req.user = user;
-    return next();
+    payload = jwt.verify(token, env.jwt.secret);
   } catch {
     return next(ApiError.unauthorized('Your session has expired. Please sign in again.'));
   }
+
+  try {
+    const user = await findUserById(payload.sub);
+    if (!user) return next(ApiError.unauthorized('Your session is no longer valid'));
+    req.user = user;
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }
 
-export function optionalAuth(req, _res, next) {
+export async function optionalAuth(req, _res, next) {
   const token = readToken(req);
   if (!token) return next();
 
   try {
     const payload = jwt.verify(token, env.jwt.secret);
-    req.user = findUserById(payload.sub) || null;
+    req.user = (await findUserById(payload.sub)) || null;
   } catch {
     req.user = null;
   }

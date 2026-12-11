@@ -1,7 +1,9 @@
-import { db } from '../db/index.js';
+import { many, one } from '../db/index.js';
 import { slugify } from '../utils/helpers.js';
 
 const parseJsonArray = (value) => {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string') return [];
   try {
     const parsed = JSON.parse(value || '[]');
     return Array.isArray(parsed) ? parsed : [];
@@ -48,39 +50,37 @@ const SORT_OPTIONS = {
 
 const buildWhere = (filters = {}, { includeInactive = false } = {}) => {
   const clauses = [];
-  const params = {};
+  const params = [];
+  const param = (value) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
 
-  if (!includeInactive) clauses.push('p.is_active = 1');
+  if (!includeInactive) clauses.push('p.is_active = TRUE');
   else if (filters.isActive !== undefined) {
-    clauses.push('p.is_active = @isActive');
-    params.isActive = filters.isActive ? 1 : 0;
+    clauses.push(`p.is_active = ${param(Boolean(filters.isActive))}`);
   }
 
   if (filters.gender) {
-    clauses.push('p.gender = @gender');
-    params.gender = filters.gender;
+    clauses.push(`p.gender = ${param(filters.gender)}`);
   }
   if (filters.category) {
-    clauses.push('p.category = @category');
-    params.category = filters.category;
+    clauses.push(`p.category = ${param(filters.category)}`);
   }
   if (filters.featured !== undefined) {
-    clauses.push('p.featured = @featured');
-    params.featured = filters.featured ? 1 : 0;
+    clauses.push(`p.featured = ${param(Boolean(filters.featured))}`);
   }
   if (filters.onSale) clauses.push('p.compare_price IS NOT NULL AND p.compare_price > p.price');
   if (filters.inStock) clauses.push('p.stock > 0');
   if (filters.search) {
-    clauses.push('(p.title LIKE @search OR p.description LIKE @search OR p.category LIKE @search)');
-    params.search = `%${filters.search}%`;
+    const search = param(`%${filters.search}%`);
+    clauses.push(`(p.title ILIKE ${search} OR p.description ILIKE ${search} OR p.category ILIKE ${search})`);
   }
   if (filters.minPrice != null && filters.minPrice !== '') {
-    clauses.push('p.price >= @minPrice');
-    params.minPrice = Number(filters.minPrice);
+    clauses.push(`p.price >= ${param(Number(filters.minPrice))}`);
   }
   if (filters.maxPrice != null && filters.maxPrice !== '') {
-    clauses.push('p.price <= @maxPrice');
-    params.maxPrice = Number(filters.maxPrice);
+    clauses.push(`p.price <= ${param(Number(filters.maxPrice))}`);
   }
 
   return {
@@ -89,7 +89,7 @@ const buildWhere = (filters = {}, { includeInactive = false } = {}) => {
   };
 };
 
-export function findAllProducts(filters = {}) {
+export async function findAllProducts(filters = {}) {
   const page = Math.max(1, Number(filters.page) || 1);
   const limit = Math.min(60, Math.max(1, Number(filters.limit) || 12));
   const offset = (page - 1) * limit;
@@ -97,16 +97,16 @@ export function findAllProducts(filters = {}) {
   const includeInactive = Boolean(filters.includeInactive);
   const { clause, params } = buildWhere(filters, { includeInactive });
 
-  const total = db.prepare(`SELECT COUNT(*) AS count FROM products p ${clause}`).get(params).count;
-  const rows = db
-    .prepare(
-      `SELECT p.* FROM products p
-       ${clause}
-       ORDER BY ${SORT_OPTIONS[sort]}
-       LIMIT @limit OFFSET @offset`
-    )
-    .all({ ...params, limit, offset });
+  const totalRow = await one(`SELECT COUNT(*) AS count FROM products p ${clause}`, params);
+  const rows = await many(
+    `SELECT p.* FROM products p
+     ${clause}
+     ORDER BY ${SORT_OPTIONS[sort]}
+     LIMIT $${params.length + 1}::int OFFSET $${params.length + 2}::int`,
+    [...params, limit, offset]
+  );
 
+  const total = totalRow.count;
   return {
     items: rows.map(mapProduct),
     pagination: {
@@ -118,178 +118,176 @@ export function findAllProducts(filters = {}) {
   };
 }
 
-export function findProductBySlug(slug, { includeInactive = false } = {}) {
-  const row = db
-    .prepare(`SELECT * FROM products WHERE slug = ?${includeInactive ? '' : ' AND is_active = 1'}`)
-    .get(slug);
+export async function findProductBySlug(slug, { includeInactive = false } = {}) {
+  const row = await one(
+    `SELECT * FROM products WHERE slug = $1${includeInactive ? '' : ' AND is_active = TRUE'}`,
+    [slug]
+  );
   return mapProduct(row);
 }
 
-export function findProductById(id, { includeInactive = true } = {}) {
-  const row = db
-    .prepare(`SELECT * FROM products WHERE id = ?${includeInactive ? '' : ' AND is_active = 1'}`)
-    .get(id);
+export async function findProductById(id, { includeInactive = true } = {}) {
+  const row = await one(
+    `SELECT * FROM products WHERE id = $1${includeInactive ? '' : ' AND is_active = TRUE'}`,
+    [id]
+  );
   return mapProduct(row);
 }
 
-export function findProductByTitle(title) {
-  return mapProduct(db.prepare('SELECT * FROM products WHERE title = ?').get(title));
+export async function findProductByTitle(title) {
+  return mapProduct(await one('SELECT * FROM products WHERE title = $1', [title]));
 }
 
-function ensureUniqueSlug(title, excludeId = null) {
+async function ensureUniqueSlug(title, excludeId = null) {
   const base = slugify(title) || 'product';
   let candidate = base;
   let suffix = 2;
-  const statement = excludeId
-    ? db.prepare('SELECT id FROM products WHERE slug = ? AND id != ?')
-    : db.prepare('SELECT id FROM products WHERE slug = ?');
 
-  while (excludeId ? statement.get(candidate, excludeId) : statement.get(candidate)) {
+  while (true) {
+    const existing = excludeId
+      ? await one('SELECT id FROM products WHERE slug = $1 AND id <> $2', [candidate, excludeId])
+      : await one('SELECT id FROM products WHERE slug = $1', [candidate]);
+    if (!existing) return candidate;
     candidate = `${base}-${suffix++}`;
   }
-  return candidate;
 }
 
-export function createProduct(data) {
-  const slug = ensureUniqueSlug(data.title);
-  const now = new Date().toISOString();
+export async function createProduct(data) {
+  const slug = await ensureUniqueSlug(data.title);
+  const now = new Date();
 
-  const info = db
-    .prepare(
-      `INSERT INTO products
-        (title, slug, description, category, gender, price, compare_price, images, sizes, colors,
-         stock, rating, review_count, featured, is_active, created_at, updated_at)
-       VALUES
-        (@title, @slug, @description, @category, @gender, @price, @comparePrice, @images, @sizes, @colors,
-         @stock, @rating, @reviewCount, @featured, @isActive, @createdAt, @updatedAt)`
-    )
-    .run({
-      title: data.title.trim(),
+  const row = await one(
+    `INSERT INTO products
+      (title, slug, description, category, gender, price, compare_price, images, sizes, colors,
+       stock, rating, review_count, featured, is_active, created_at, updated_at)
+     VALUES
+      ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb,
+       $11, $12, $13, $14, $15, $16, $17)
+     RETURNING id`,
+    [
+      data.title.trim(),
       slug,
-      description: data.description?.trim() || '',
-      category: data.category.trim(),
-      gender: data.gender,
-      price: Number(data.price),
-      comparePrice: data.comparePrice == null || data.comparePrice === '' ? null : Number(data.comparePrice),
-      images: JSON.stringify(data.images || []),
-      sizes: JSON.stringify(data.sizes || []),
-      colors: JSON.stringify(data.colors || []),
-      stock: Number(data.stock ?? 0),
-      rating: Number(data.rating ?? 0),
-      reviewCount: Number(data.reviewCount ?? 0),
-      featured: data.featured ? 1 : 0,
-      isActive: data.isActive === false ? 0 : 1,
-      createdAt: data.createdAt || now,
-      updatedAt: now,
-    });
+      data.description?.trim() || '',
+      data.category.trim(),
+      data.gender,
+      Number(data.price),
+      data.comparePrice == null || data.comparePrice === '' ? null : Number(data.comparePrice),
+      JSON.stringify(data.images || []),
+      JSON.stringify(data.sizes || []),
+      JSON.stringify(data.colors || []),
+      Number(data.stock ?? 0),
+      Number(data.rating ?? 0),
+      Number(data.reviewCount ?? 0),
+      Boolean(data.featured),
+      data.isActive !== false,
+      data.createdAt || now,
+      now,
+    ]
+  );
 
-  return findProductById(info.lastInsertRowid);
+  return findProductById(row.id);
 }
 
-export function updateProduct(id, data) {
-  const current = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
+export async function updateProduct(id, data) {
+  const current = await one('SELECT * FROM products WHERE id = $1', [id]);
   if (!current) return null;
 
   const nextTitle = data.title?.trim() || current.title;
   const slug =
-    nextTitle !== current.title || !current.slug ? ensureUniqueSlug(nextTitle, id) : current.slug;
+    nextTitle !== current.title || !current.slug ? await ensureUniqueSlug(nextTitle, id) : current.slug;
 
-  db.prepare(
+  await one(
     `UPDATE products SET
-      title = @title,
-      slug = @slug,
-      description = @description,
-      category = @category,
-      gender = @gender,
-      price = @price,
-      compare_price = @comparePrice,
-      images = @images,
-      sizes = @sizes,
-      colors = @colors,
-      stock = @stock,
-      rating = @rating,
-      review_count = @reviewCount,
-      featured = @featured,
-      is_active = @isActive,
-      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE id = @id`
-  ).run({
-    id,
-    title: nextTitle,
-    slug,
-    description: data.description ?? current.description,
-    category: data.category ?? current.category,
-    gender: data.gender ?? current.gender,
-    price: data.price != null ? Number(data.price) : current.price,
-    comparePrice:
+      title = $1,
+      slug = $2,
+      description = $3,
+      category = $4,
+      gender = $5,
+      price = $6,
+      compare_price = $7,
+      images = $8::jsonb,
+      sizes = $9::jsonb,
+      colors = $10::jsonb,
+      stock = $11,
+      rating = $12,
+      review_count = $13,
+      featured = $14,
+      is_active = $15,
+      updated_at = NOW()
+     WHERE id = $16
+     RETURNING id`,
+    [
+      nextTitle,
+      slug,
+      data.description ?? current.description,
+      data.category ?? current.category,
+      data.gender ?? current.gender,
+      data.price != null ? Number(data.price) : current.price,
       data.comparePrice !== undefined
         ? data.comparePrice === null || data.comparePrice === ''
           ? null
           : Number(data.comparePrice)
         : current.compare_price,
-    images: data.images ? JSON.stringify(data.images) : current.images,
-    sizes: data.sizes ? JSON.stringify(data.sizes) : current.sizes,
-    colors: data.colors ? JSON.stringify(data.colors) : current.colors,
-    stock: data.stock != null ? Number(data.stock) : current.stock,
-    rating: data.rating != null ? Number(data.rating) : current.rating,
-    reviewCount: data.reviewCount != null ? Number(data.reviewCount) : current.review_count,
-    featured: data.featured !== undefined ? (data.featured ? 1 : 0) : current.featured,
-    isActive: data.isActive !== undefined ? (data.isActive ? 1 : 0) : current.is_active,
-  });
+      JSON.stringify(data.images !== undefined ? data.images : current.images || []),
+      JSON.stringify(data.sizes !== undefined ? data.sizes : current.sizes || []),
+      JSON.stringify(data.colors !== undefined ? data.colors : current.colors || []),
+      data.stock != null ? Number(data.stock) : current.stock,
+      data.rating != null ? Number(data.rating) : current.rating,
+      data.reviewCount != null ? Number(data.reviewCount) : current.review_count,
+      data.featured !== undefined ? Boolean(data.featured) : current.featured,
+      data.isActive !== undefined ? Boolean(data.isActive) : current.is_active,
+      id,
+    ]
+  );
 
   return findProductById(id);
 }
 
-export function deleteProduct(id) {
-  const info = db.prepare('DELETE FROM products WHERE id = ?').run(id);
-  return info.changes > 0;
+export async function deleteProduct(id) {
+  const row = await one('DELETE FROM products WHERE id = $1 RETURNING id', [id]);
+  return Boolean(row);
 }
 
-export function getRelatedProducts(product, limit = 4) {
-  const rows = db
-    .prepare(
-      `SELECT * FROM products
-       WHERE is_active = 1 AND id != ? AND (gender = ? OR category = ?)
-       ORDER BY featured DESC, rating DESC, created_at DESC
-       LIMIT ?`
-    )
-    .all(product.id, product.gender, product.category, Number(limit));
+export async function getRelatedProducts(product, limit = 4) {
+  const rows = await many(
+    `SELECT * FROM products
+     WHERE is_active = TRUE AND id <> $1 AND (gender = $2 OR category = $3)
+     ORDER BY featured DESC, rating DESC, created_at DESC
+     LIMIT $4::int`,
+    [product.id, product.gender, product.category, Number(limit)]
+  );
   return rows.map(mapProduct);
 }
 
-export function getCatalogMeta({ gender } = {}) {
+export async function getCatalogMeta({ gender } = {}) {
   const hasGender = ['women', 'men', 'kids', 'unisex'].includes(gender);
-  const params = hasGender ? { gender } : {};
-  const genderFilter = hasGender ? 'AND gender = @gender' : '';
+  const params = hasGender ? [gender] : [];
+  const genderFilter = hasGender ? 'AND gender = $1' : '';
 
-  const categories = db
-    .prepare(
+  const [categories, priceRange, genders] = await Promise.all([
+    many(
       `SELECT category AS name, COUNT(*) AS count
-       FROM products WHERE is_active = 1 ${genderFilter}
-       GROUP BY category ORDER BY category ASC`
-    )
-    .all(params);
-
-  const priceRange = db
-    .prepare(
+       FROM products WHERE is_active = TRUE ${genderFilter}
+       GROUP BY category ORDER BY category ASC`,
+      params
+    ),
+    one(
       `SELECT MIN(price) AS min, MAX(price) AS max
-       FROM products WHERE is_active = 1 ${genderFilter}`
-    )
-    .get(params);
-
-  const genders = db
-    .prepare(
+       FROM products WHERE is_active = TRUE ${genderFilter}`,
+      params
+    ),
+    many(
       `SELECT gender AS name, COUNT(*) AS count
-       FROM products WHERE is_active = 1 GROUP BY gender ORDER BY gender ASC`
-    )
-    .all();
+       FROM products WHERE is_active = TRUE GROUP BY gender ORDER BY gender ASC`
+    ),
+  ]);
 
   return {
     categories,
     genders,
     priceRange: {
-      min: Math.floor(priceRange.min ?? 0),
-      max: Math.ceil(priceRange.max ?? 0),
+      min: Math.floor(priceRange?.min ?? 0),
+      max: Math.ceil(priceRange?.max ?? 0),
     },
   };
 }

@@ -5,7 +5,7 @@ static Dine Market storefront. The legacy HTML/CSS/JS site is preserved in
 [`legacy/`](./legacy) for reference.
 
 **Stack:** React 19 + Vite + Tailwind CSS + Redux Toolkit + TanStack Query ·
-Express + SQLite (better-sqlite3) + JWT · Nodemailer (Gmail) · Cloudinary
+Express + Neon PostgreSQL (`pg`) + JWT · Nodemailer (Gmail) · Cloudinary
 
 ---
 
@@ -51,8 +51,7 @@ Express + SQLite (better-sqlite3) + JWT · Nodemailer (Gmail) · Cloudinary
 
 - Node.js **20.19+** (Node 22/24 recommended)
 - npm 10+
-
-SQLite is embedded — no database server is required.
+- A [Neon](https://neon.tech) PostgreSQL project and its pooled connection string
 
 ---
 
@@ -62,13 +61,23 @@ SQLite is embedded — no database server is required.
 # 1. Install workspace dependencies
 npm install
 
-# 2. Optional: create local environment config
-#    Windows: copy server\.env.example server\.env
+# 2. Create local environment config
+#    Windows: Copy-Item server\.env.example server\.env
 cp server/.env.example server/.env
 
-# 3. Start the API and Vite dev server together
+# 3. Add your Neon pooled connection string to server/.env
+#    DATABASE_URL=postgresql://user:password@ep-xxx-pooler.region.aws.neon.tech/neondb?sslmode=require
+
+# 4. Create the schema and seed the catalogue
+npm run seed
+
+# 5. Start the API and Vite dev server together
 npm run dev
 ```
+
+Use the **pooled** connection string from the Neon dashboard for the API. The
+server also creates any missing tables on startup and seeds the catalogue when
+`SEED_ON_START=true`.
 
 | Service | URL |
 | --- | --- |
@@ -78,8 +87,8 @@ npm run dev
 
 Vite proxies `/api` and `/uploads` to the API during development.
 
-The first server start creates the SQLite database, seeds the catalogue and
-demo orders, and creates the accounts below.
+The first server start creates the PostgreSQL schema in Neon, seeds the
+catalogue and demo orders, and creates the accounts below.
 
 ### Demo accounts
 
@@ -105,18 +114,21 @@ Run from the repository root:
 | `npm run seed` | Seed the database (idempotent; skips existing data) |
 | `npm run preview` | Preview the built client with Vite |
 
-### Reset local data
+### Reset the database
 
-The SQLite database lives at `server/data/dine-market.db`. To start fresh:
+The data lives in your Neon project. To start fresh, run this in the Neon SQL
+Editor (this deletes all application data):
 
-```bash
-# stop the server first, then remove the database files and restart / seed
-rm server/data/dine-market.db server/data/dine-market.db-shm server/data/dine-market.db-wal
-npm run seed
+```sql
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public;
 ```
 
-On Windows, delete the same files with File Explorer or `Remove-Item` before
-restarting the server.
+Then recreate the schema and seed data:
+
+```bash
+npm run seed
+```
 
 ---
 
@@ -132,10 +144,13 @@ route-split, so storefront, account and admin pages load their own chunks on
 demand. Before deploying:
 
 1. Create `server/.env` from `server/.env.example`.
-2. Set a strong, unique `JWT_SECRET`.
-3. Set `CLIENT_URL` to the public origin (for CORS and reset-password links).
-4. Optionally configure Gmail and Cloudinary credentials.
-5. Run behind HTTPS (the auth token is stored in localStorage).
+2. Set `DATABASE_URL` to the Neon pooled connection string.
+3. Set a strong, unique `JWT_SECRET`.
+4. Set `CLIENT_URL` to the public origin (for CORS and reset-password links).
+5. Optionally configure Gmail and Cloudinary credentials.
+6. Set `SEED_ON_START=false` after the first seed, especially if you run
+   multiple server instances.
+7. Run behind HTTPS (the auth token is stored in localStorage).
 
 The server sets a Content Security Policy in production. If you add a new
 third-party origin (fonts, analytics, image host), update the directives in
@@ -146,8 +161,12 @@ third-party origin (fonts, analytics, image host), update the directives in
 ## Configuration
 
 All server environment variables are documented in
-[`server/.env.example`](./server/.env.example). Defaults are development-safe:
+[`server/.env.example`](./server/.env.example). Defaults are development-safe
+apart from `DATABASE_URL`, which is required:
 
+- `DATABASE_URL` — Neon PostgreSQL pooled connection string
+- `DATABASE_SSL=true` — required by Neon; set to `false` for local Postgres
+- `DATABASE_POOL_MAX=10` — maximum pooled connections
 - API port `5000`, client URL `http://localhost:5173`
 - JWT expiry `7d`
 - Free shipping from `$150`, otherwise `$9.99`
@@ -180,13 +199,12 @@ Upload modes:
 │       ├── routes/         Route guards + session sync
 │       └── utils/          Formatting, constants, class helpers
 ├── server/                 Express API
-│   ├── data/               SQLite database (gitignored)
 │   ├── src/
 │   │   ├── config/         Environment configuration
 │   │   ├── controllers/    HTTP handlers
-│   │   ├── db/             Schema, connection and seed data
+│   │   ├── db/             PostgreSQL schema, pool and seed data
 │   │   ├── middleware/     Auth, validation, uploads, rate limits, errors
-│   │   ├── repositories/   SQLite data access
+│   │   ├── repositories/   PostgreSQL data access
 │   │   ├── routes/         API routes
 │   │   ├── services/       Email, uploads, templates
 │   │   ├── utils/          Helpers and product query parsing

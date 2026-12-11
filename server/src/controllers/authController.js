@@ -28,12 +28,12 @@ const hashToken = (token) => crypto.createHash('sha256').update(token).digest('h
 export const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
 
-  if (findUserRecordByEmail(email)) {
+  if (await findUserRecordByEmail(email)) {
     throw ApiError.conflict('An account with this email already exists');
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = createUser({ name, email, passwordHash });
+  const user = await createUser({ name, email, passwordHash });
   const token = signToken(user);
 
   void sendMail({ to: user.email, ...welcomeEmail({ name: user.name }) }).catch((error) =>
@@ -49,7 +49,7 @@ export const register = asyncHandler(async (req, res) => {
 
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  const record = findUserRecordByEmail(email);
+  const record = await findUserRecordByEmail(email);
 
   if (!record) throw ApiError.unauthorized('Incorrect email or password');
 
@@ -66,13 +66,13 @@ export const me = asyncHandler(async (req, res) => {
 
 export const forgotPassword = asyncHandler(async (req, res) => {
   const { email } = req.body;
-  const record = findUserRecordByEmail(email);
+  const record = await findUserRecordByEmail(email);
 
   if (record) {
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashToken(rawToken);
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
-    createPasswordResetToken({ userId: record.id, tokenHash, expiresAt });
+    await createPasswordResetToken({ userId: record.id, tokenHash, expiresAt });
 
     const resetUrl = `${env.clientUrl.replace(/\/$/, '')}/reset-password/${rawToken}`;
     try {
@@ -93,15 +93,15 @@ export const forgotPassword = asyncHandler(async (req, res) => {
 
 export const resetPassword = asyncHandler(async (req, res) => {
   const { token } = req.params;
-  const record = findValidResetToken(hashToken(token));
+  const record = await findValidResetToken(hashToken(token));
 
   if (!record) {
     throw ApiError.badRequest('This reset link is invalid or has expired. Please request a new one.');
   }
 
   const passwordHash = await bcrypt.hash(req.body.password, 10);
-  updateUserPassword(record.user_id, passwordHash);
-  markResetTokenUsed(record.id);
+  await updateUserPassword(record.user_id, passwordHash);
+  await markResetTokenUsed(record.id);
 
   res.json({ success: true, message: 'Your password has been updated. You can now sign in.' });
 });
@@ -110,7 +110,7 @@ export const updateProfile = asyncHandler(async (req, res) => {
   const previous = req.user;
   const { name, avatarUrl, avatarPublicId } = req.body;
 
-  const user = updateUserProfile(previous.id, {
+  const user = await updateUserProfile(previous.id, {
     name,
     avatarUrl: avatarUrl === '' ? null : avatarUrl,
     avatarPublicId: avatarPublicId === '' ? null : avatarPublicId,

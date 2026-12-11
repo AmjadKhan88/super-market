@@ -20,19 +20,19 @@ const assertValidPricing = (price, comparePrice) => {
 
 export const getProducts = asyncHandler(async (req, res) => {
   const filters = parseProductFilters(req.query);
-  const result = findAllProducts(filters);
+  const result = await findAllProducts(filters);
   res.json({ success: true, data: result.items, pagination: result.pagination });
 });
 
 export const getProduct = asyncHandler(async (req, res) => {
-  const product = findProductBySlug(req.params.slug);
+  const product = await findProductBySlug(req.params.slug);
   if (!product) throw ApiError.notFound('That product could not be found');
-  const related = getRelatedProducts(product, 4);
+  const related = await getRelatedProducts(product, 4);
   res.json({ success: true, data: product, related });
 });
 
 export const getFilters = asyncHandler(async (req, res) => {
-  const data = getCatalogMeta({ gender: req.query.gender });
+  const data = await getCatalogMeta({ gender: req.query.gender });
   res.json({ success: true, data });
 });
 
@@ -40,12 +40,12 @@ export const createProduct = asyncHandler(async (req, res) => {
   const { price, comparePrice } = req.body;
   assertValidPricing(price, comparePrice);
 
-  const product = createProductRecord(req.body);
+  const product = await createProductRecord(req.body);
   res.status(201).json({ success: true, message: 'Product created', data: product });
 });
 
 export const updateProduct = asyncHandler(async (req, res) => {
-  const current = findProductById(req.params.id);
+  const current = await findProductById(req.params.id);
   if (!current) throw ApiError.notFound('Product not found');
 
   const nextPrice = req.body.price != null ? req.body.price : current.price;
@@ -57,14 +57,14 @@ export const updateProduct = asyncHandler(async (req, res) => {
       : current.comparePrice;
   assertValidPricing(nextPrice, nextCompare);
 
-  const product = updateProductRecord(current.id, req.body);
+  const product = await updateProductRecord(current.id, req.body);
   res.json({ success: true, message: 'Product updated', data: product });
 });
 
 export const removeProduct = asyncHandler(async (req, res) => {
-  const product = findProductById(req.params.id);
+  const product = await findProductById(req.params.id);
   if (!product) throw ApiError.notFound('Product not found');
 
-  deleteProduct(product.id);
+  await deleteProduct(product.id);
   res.json({ success: true, message: 'Product deleted' });
 });

@@ -9,7 +9,7 @@ import {
 } from '../services/emailTemplates.js';
 
 export const subscribe = asyncHandler(async (req, res) => {
-  const result = subscribeToNewsletter(req.body.email);
+  const result = await subscribeToNewsletter(req.body.email);
 
   if (result.isNew) {
     void sendMail({ to: req.body.email, ...newsletterWelcomeEmail() }).catch((error) =>
@@ -29,7 +29,7 @@ export const subscribe = asyncHandler(async (req, res) => {
 
 export const contact = asyncHandler(async (req, res) => {
   const { name, email, subject, message } = req.body;
-  saveContactMessage({ name, email, subject, message });
+  await saveContactMessage({ name, email, subject, message });
 
   const sends = [
     sendMail({

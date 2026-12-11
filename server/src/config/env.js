@@ -23,7 +23,9 @@ export const env = {
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   serverRoot: SERVER_ROOT,
   clientDist: path.resolve(SERVER_ROOT, '../client/dist'),
-  sqlitePath: path.resolve(SERVER_ROOT, process.env.SQLITE_PATH || 'data/dine-market.db'),
+  databaseUrl: process.env.DATABASE_URL || '',
+  databaseSsl: boolean(process.env.DATABASE_SSL, true),
+  databasePoolMax: number(process.env.DATABASE_POOL_MAX, 10),
   uploadsDir: path.resolve(SERVER_ROOT, process.env.UPLOADS_DIR || 'uploads'),
   jwt: {
     secret: process.env.JWT_SECRET || 'dine-market-dev-secret-change-me',

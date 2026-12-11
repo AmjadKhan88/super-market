@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
-import { db, initDatabase } from './index.js';
+import { closeDatabase, initDatabase, one } from './index.js';
 import { createUser, findUserRecordByEmail } from '../repositories/userRepository.js';
 import {
   createProduct,
@@ -419,9 +419,9 @@ const products = [
   },
 ];
 
-function ensureUser({ name, email, password, role }) {
-  if (findUserRecordByEmail(email)) return { user: null, created: false };
-  const user = createUser({
+async function ensureUser({ name, email, password, role }) {
+  if (await findUserRecordByEmail(email)) return { user: null, created: false };
+  const user = await createUser({
     name,
     email,
     passwordHash: bcrypt.hashSync(password, 10),
@@ -430,15 +430,15 @@ function ensureUser({ name, email, password, role }) {
   return { user, created: true };
 }
 
-function seedDemoOrders(customer) {
-  const existingOrders = db.prepare('SELECT COUNT(*) AS count FROM orders').get().count;
+async function seedDemoOrders(customer) {
+  const existingOrders = (await one('SELECT COUNT(*) AS count FROM orders')).count;
   if (existingOrders > 0) return 0;
 
-  const dress = findProductByTitle('Sculpted Linen Midi Dress');
-  const sunglasses = findProductByTitle('Minimal Square Sunglasses');
-  const tee = findProductByTitle('Heavyweight Cotton Tee');
-  const sneakers = findProductByTitle('Court Low Sneakers');
-  const tank = findProductByTitle('Cloud-Soft Ribbed Tank');
+  const dress = await findProductByTitle('Sculpted Linen Midi Dress');
+  const sunglasses = await findProductByTitle('Minimal Square Sunglasses');
+  const tee = await findProductByTitle('Heavyweight Cotton Tee');
+  const sneakers = await findProductByTitle('Court Low Sneakers');
+  const tank = await findProductByTitle('Cloud-Soft Ribbed Tank');
 
   if (!dress || !tee || !tank) return 0;
 
@@ -476,33 +476,29 @@ function seedDemoOrders(customer) {
     },
   ];
 
-  const createdAt = db.prepare(
-    "UPDATE orders SET created_at = @createdAt, updated_at = @createdAt WHERE id = @id"
-  );
-
   for (const entry of orders) {
-    const order = createOrder({
+    const order = await createOrder({
       user: customer,
       shipping,
       items: entry.items,
       paymentMethod: 'cod',
       notes: '',
     });
-    updateOrderStatus(order.id, entry.status);
-    createdAt.run({
-      id: order.id,
-      createdAt: new Date(Date.now() - entry.daysAgo * 24 * 60 * 60 * 1000).toISOString(),
-    });
+    await updateOrderStatus(order.id, entry.status);
+    await one(
+      'UPDATE orders SET created_at = $1, updated_at = $1 WHERE id = $2 RETURNING id',
+      [new Date(Date.now() - entry.daysAgo * 24 * 60 * 60 * 1000).toISOString(), order.id]
+    );
   }
 
   return orders.length;
 }
 
-export function seedDatabase({ silent = false } = {}) {
-  initDatabase();
+export async function seedDatabase({ silent = false } = {}) {
+  await initDatabase();
   const log = (...args) => !silent && console.log('[seed]', ...args);
 
-  const { user: admin, created: adminCreated } = ensureUser({
+  const { user: admin, created: adminCreated } = await ensureUser({
     name: env.admin.name,
     email: env.admin.email,
     password: env.admin.password,
@@ -510,7 +506,7 @@ export function seedDatabase({ silent = false } = {}) {
   });
   if (adminCreated) log(`admin account created (${env.admin.email})`);
 
-  const { user: demoCustomer, created: customerCreated } = ensureUser({
+  const { user: demoCustomer, created: customerCreated } = await ensureUser({
     name: 'Demo Customer',
     email: 'customer@dinemarket.com',
     password: 'Customer@123',
@@ -518,15 +514,15 @@ export function seedDatabase({ silent = false } = {}) {
   });
   if (customerCreated) log('demo customer created (customer@dinemarket.com)');
 
-  let productCount = db.prepare('SELECT COUNT(*) AS count FROM products').get().count;
+  let productCount = (await one('SELECT COUNT(*) AS count FROM products')).count;
 
   if (productCount === 0) {
-    products.forEach((product, index) => {
-      createProduct({
+    for (const [index, product] of products.entries()) {
+      await createProduct({
         ...product,
         createdAt: new Date(Date.now() - index * 8 * 60 * 60 * 1000).toISOString(),
       });
-    });
+    }
     productCount = products.length;
     log(`${productCount} products seeded`);
   } else {
@@ -534,7 +530,7 @@ export function seedDatabase({ silent = false } = {}) {
   }
 
   if (demoCustomer) {
-    const seeded = seedDemoOrders(demoCustomer);
+    const seeded = await seedDemoOrders(demoCustomer);
     if (seeded) log(`${seeded} demo orders seeded for customer@dinemarket.com`);
   }
 
@@ -546,6 +542,14 @@ const isDirectRun =
   process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
-  seedDatabase();
-  console.log('[seed] done');
+  seedDatabase()
+    .then(async () => {
+      console.log('[seed] done');
+      await closeDatabase();
+    })
+    .catch(async (error) => {
+      console.error('[seed] failed:', error);
+      await closeDatabase();
+      process.exit(1);
+    });
 }
