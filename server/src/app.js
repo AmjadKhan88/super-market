@@ -70,9 +70,6 @@ app.use(
 
 app.use("/api", apiLimiter, apiRoutes);
 app.use("/api", notFoundHandler);
-app.get("/api/health", (req, res) => {
-  res.status(200).json({ success: true, message: "Api working successfully" });
-});
 
 const clientDist = env.clientDist;
 const hasClientBuild = fs.existsSync(clientDist);
